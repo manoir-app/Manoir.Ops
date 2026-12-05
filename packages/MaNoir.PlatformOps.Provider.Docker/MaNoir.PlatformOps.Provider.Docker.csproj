@@ -10,6 +10,9 @@
     <ProjectReference Include="..\MaNoir.PlatformOps.Core\MaNoir.PlatformOps.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="MaNoir.PlatformOps.Core.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Docker.DotNet" Version="3.125.15" />
     <PackageReference Include="YamlDotNet" Version="17.1.0" />
   </ItemGroup>
