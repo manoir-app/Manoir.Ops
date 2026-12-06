@@ -145,9 +145,7 @@ public static class PlatformCoreCatalogPluginLoader
 
 			descriptor = new PluginDeploymentDescriptor()
 		{
-			PluginId = string.Equals(repoUrl, PlatformRepositoryUrl, StringComparison.OrdinalIgnoreCase)
-				? PlatformPluginId
-				: GetRepositoryName(repoUrl),
+			PluginId = ResolvePluginId(repoUrl),
 			RepositoryRootPath = pluginRootPath,
 			ManifestPath = pluginDefinitionPath,
 			RepoUrl = repoUrl,
@@ -164,6 +162,14 @@ public static class PlatformCoreCatalogPluginLoader
 		};
 
 		return true;
+	}
+
+	/// <summary>The id Gaia deploys a plugin under: 'platform' for the Platform Core, the repository name otherwise.</summary>
+	public static string ResolvePluginId(string repositoryUrl)
+	{
+		return string.Equals(repositoryUrl?.Trim().TrimEnd('/'), PlatformRepositoryUrl, StringComparison.OrdinalIgnoreCase)
+			? PlatformPluginId
+			: GetRepositoryName(repositoryUrl);
 	}
 
 	private static string GetRepositoryName(string repositoryUrl)
