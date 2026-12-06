@@ -374,4 +374,37 @@ services:
 		Assert.AreEqual("ghcr.io/manoir-app/sarah-ui:dev", plan.Services[2].Image);
 	}
 
+	[TestMethod]
+	public void CreateAdminUiRoutePlan_ShouldSendTheRootToTheTodayHome()
+	{
+		DockerAdminUiRoutePlan routePlan = DockerDeploymentPlanFactory.CreateAdminUiRoutePlan(new PluginDeploymentDescriptor()
+		{
+			PluginId = "Manoir.DailyLife",
+			RepoUrl = "https://github.com/manoir-app/Manoir.DailyLife",
+			AdminUiPathPrefix = "/today",
+			AdminUiServiceName = "admin-ui",
+			AdminUiServicePort = 8080
+		});
+
+		string rootRouter = "traefik.http.routers." + routePlan.TraefikResourceName + "-root.";
+		Assert.AreEqual("Path(`/`)", routePlan.Labels[rootRouter + "rule"]);
+		Assert.AreEqual(routePlan.TraefikResourceName, routePlan.Labels[rootRouter + "service"]);
+		Assert.IsTrue(int.Parse(routePlan.Labels[rootRouter + "priority"]) > DockerDeploymentPlanFactory.PlatformRootRouterPriority);
+		Assert.AreEqual("${1}/today",routePlan.Labels["traefik.http.middlewares." + routePlan.TraefikResourceName + "-root-redirect.redirectregex.replacement"]);
+	}
+
+	[TestMethod]
+	public void CreateAdminUiRoutePlan_ShouldLeaveTheRootToThePlatformForOtherPlugins()
+	{
+		DockerAdminUiRoutePlan routePlan = DockerDeploymentPlanFactory.CreateAdminUiRoutePlan(new PluginDeploymentDescriptor()
+		{
+			PluginId = "Manoir.Inventory",
+			RepoUrl = "https://github.com/manoir-app/Manoir.Inventory",
+			AdminUiPathPrefix = "/inventory",
+			AdminUiServiceName = "admin-ui",
+			AdminUiServicePort = 8080
+		});
+
+		Assert.IsFalse(routePlan.Labels.Keys.Any(key => key.EndsWith("-root.rule", StringComparison.Ordinal)));
+	}
 }
