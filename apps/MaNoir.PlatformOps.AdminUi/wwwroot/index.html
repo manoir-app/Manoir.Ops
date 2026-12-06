@@ -211,6 +211,11 @@
       'What each module adds to the console, version after version': 'Ce que chaque module apporte à la console, version après version',
       'Loading…': 'Chargement…',
       'Docker unavailable': 'Docker indisponible',
+      'Docker too slow': 'Docker trop lent',
+      'Docker is too slow to answer': 'Docker est trop lent à répondre',
+      'Not answering': 'Sans réponse',
+      'The engine is busy or stuck': 'Le moteur est occupé ou bloqué',
+      'Check the server (disk space, Docker logs), then check the status.': 'Vérifiez le serveur (espace disque, journaux de Docker), puis vérifiez l’état.',
       'Essentials ready': 'Essentiel prêt',
       'Some elements are missing': 'Il manque des éléments',
       'Operation in progress': 'Opération en cours',
@@ -341,6 +346,8 @@
       [/^(\d+) modules? redeployed$/, (m, n) => `${n} ${n > 1 ? 'modules redéployés' : 'module redéployé'}`],
       [/^(\d+) to fix$/, '$1 à corriger'],
       [/^(\d+) modules? in the catalog\.$/, (m, n) => `${n} ${n > 1 ? 'modules dans le catalogue' : 'module dans le catalogue'}.`],
+      [/^Docker did not answer within (\d+) seconds\.$/, 'Docker n’a pas répondu en $1 secondes.'],
+      [/^Docker is running but did not answer within (\d+) seconds\. It may be busy, for example downloading an image, or stuck, for example on a full disk\.$/, 'Docker tourne mais n’a pas répondu en $1 secondes. Il est peut-être occupé, par exemple à télécharger une image, ou bloqué, par exemple par un disque plein.'],
       [/^(\d+) added$/, (m, n) => `${n} ${n > 1 ? 'ajoutées' : 'ajoutée'}`],
       [/^(\d+) modified$/, (m, n) => `${n} ${n > 1 ? 'modifiées' : 'modifiée'}`],
       [/^(\d+) removed$/, (m, n) => `${n} ${n > 1 ? 'retirées' : 'retirée'}`],
@@ -588,9 +595,12 @@
         right || null);
     }
 
+    // Docker was reached but did not answer in time: busy or stuck, rather than stopped.
+    function isDockerTimeout(status) { return status?.dockerProblem === 'Timeout'; }
+
     function globalState(status) {
       if (!status) return { cls: 'idle', text: 'Loading…' };
-      if (!status.isDockerAvailable) return { cls: 'bad', text: 'Docker unavailable' };
+      if (!status.isDockerAvailable) return { cls: 'bad', text: isDockerTimeout(status) ? 'Docker too slow' : 'Docker unavailable' };
       if (status.hasMinimumVital) return { cls: 'ok', text: 'Essentials ready' };
       return { cls: 'warn', text: 'Some elements are missing' };
     }
@@ -651,9 +661,14 @@
             h('div', { class: 'detail' }, app.result.detail),
             app.result.error ? h('div', { class: 'detail' }, h('b', { style: 'font-size:15px;display:inline' }, 'Last error: '), app.result.error) : null)));
       } else if (!dockerOk && status) {
-        out.push(h('div', { class: 'banner bad', role: 'alert' }, icon('alert', 28),
-          h('div', { class: 'body' }, h('b', {}, 'Docker is not responding'),
-            h('div', { class: 'detail' }, 'Gaïa can neither read nor restart the services for now.'))));
+        out.push(isDockerTimeout(status)
+          ? h('div', { class: 'banner bad', role: 'alert' }, icon('alert', 28),
+              h('div', { class: 'body' }, h('b', {}, 'Docker is too slow to answer'),
+                h('div', { class: 'detail' }, `Docker is running but did not answer within ${status.dockerTimeoutSeconds} seconds. It may be busy, for example downloading an image, or stuck, for example on a full disk.`),
+                h('div', { class: 'detail' }, 'Check the server (disk space, Docker logs), then check the status.')))
+          : h('div', { class: 'banner bad', role: 'alert' }, icon('alert', 28),
+              h('div', { class: 'body' }, h('b', {}, 'Docker is not responding'),
+                h('div', { class: 'detail' }, 'Gaïa can neither read nor restart the services for now.'))));
       }
 
       if (isStarting() && !app.busy) out.push(startingBanner());
@@ -673,8 +688,8 @@
         const envOk = envIssues.length === 0;
         out.push(h('div', { class: 'row3' },
           h('div', { class: 'card' }, h('div', { class: 'stat-label' }, 'Docker'),
-            h('div', { class: 'stat-value' + (dockerOk ? '' : ' bad') }, dockerOk ? 'Reachable' : 'Unavailable'),
-            h('div', { class: 'stat-note' }, dockerOk ? 'The engine responds' : 'The engine is not responding')),
+            h('div', { class: 'stat-value' + (dockerOk ? '' : ' bad') }, dockerOk ? 'Reachable' : isDockerTimeout(status) ? 'Not answering' : 'Unavailable'),
+            h('div', { class: 'stat-note' }, dockerOk ? 'The engine responds' : isDockerTimeout(status) ? 'The engine is busy or stuck' : 'The engine is not responding')),
           h('div', { class: 'card' }, h('div', { class: 'stat-label' }, 'Docker version'),
             dockerOk
               ? h('div', { class: 'stat-value' }, status.dockerServerVersion || '—')

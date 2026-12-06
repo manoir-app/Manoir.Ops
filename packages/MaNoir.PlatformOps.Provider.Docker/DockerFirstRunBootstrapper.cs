@@ -18,15 +18,17 @@ public sealed class DockerFirstRunBootstrapper : IDisposable
 	private readonly DockerClient _dockerClient;
 	private readonly string _sharedServicesRootPath;
 	private readonly Func<DockerDeploymentPlan, CancellationToken, Task<DockerDeploymentExecutionResult>> _applyDeploymentAsync;
+	private readonly TimeSpan _dockerTimeout;
 
 	public DockerFirstRunBootstrapper(string sharedServicesRootPath = null)
-		: this(DockerClientFactory.CreateClient(), sharedServicesRootPath, null)
+		: this(DockerClientFactory.CreateClient(), sharedServicesRootPath, null, DockerClientFactory.ResolveDefaultTimeout())
 	{
 	}
 
-	internal DockerFirstRunBootstrapper(DockerClient dockerClient, string sharedServicesRootPath, Func<DockerDeploymentPlan, CancellationToken, Task<DockerDeploymentExecutionResult>> applyDeploymentAsync)
+	internal DockerFirstRunBootstrapper(DockerClient dockerClient, string sharedServicesRootPath, Func<DockerDeploymentPlan, CancellationToken, Task<DockerDeploymentExecutionResult>> applyDeploymentAsync, TimeSpan? dockerTimeout = null)
 	{
 		_dockerClient = dockerClient ?? throw new ArgumentNullException(nameof(dockerClient));
+		_dockerTimeout = dockerTimeout ?? DockerClientFactory.ResolveDefaultTimeout();
 		_sharedServicesRootPath = DockerSharedServicesCatalog.ResolveSharedServicesRootPath(sharedServicesRootPath);
 		_applyDeploymentAsync = applyDeploymentAsync ?? ((plan, cancellationToken) => new DockerDeploymentExecutor().ApplyAsync(plan, cancellationToken));
 	}
@@ -44,8 +46,8 @@ public sealed class DockerFirstRunBootstrapper : IDisposable
 
 		try
 		{
-			await _dockerClient.System.PingAsync();
-			VersionResponse version = await _dockerClient.System.GetVersionAsync();
+			await _dockerClient.System.PingAsync(cancellationToken);
+			VersionResponse version = await _dockerClient.System.GetVersionAsync(cancellationToken);
 			IList<ContainerListResponse> containers = await _dockerClient.Containers.ListContainersAsync(new ContainersListParameters() { All = true }, cancellationToken);
 
 			status.IsDockerAvailable = true;
@@ -55,12 +57,47 @@ public sealed class DockerFirstRunBootstrapper : IDisposable
 			status.OperationErrors = platformCoreErrors;
 			return status;
 		}
+		catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+		{
+			// The caller gave up: that says nothing about Docker.
+			throw;
+		}
 		catch (Exception exception)
 		{
-			status.IsDockerAvailable = false;
-			status.DockerError = exception.Message;
+			ApplyDockerFailure(status, exception, _dockerTimeout);
 			return status;
 		}
+	}
+
+	/// <summary>
+	/// Records why Docker is unavailable. A request cancelled by the client timeout means Docker was too slow to answer,
+	/// which calls for a different action than an engine that cannot be reached at all.
+	/// </summary>
+	internal static void ApplyDockerFailure(DockerFirstRunStatus status, Exception exception, TimeSpan dockerTimeout)
+	{
+		status.IsDockerAvailable = false;
+		if (IsTimeout(exception))
+		{
+			int timeoutSeconds = (int)Math.Round(dockerTimeout.TotalSeconds);
+			status.DockerProblem = DockerProblemKind.Timeout;
+			status.DockerTimeoutSeconds = timeoutSeconds;
+			status.DockerError = "Docker did not answer within " + timeoutSeconds + " seconds.";
+			return;
+		}
+
+		status.DockerProblem = DockerProblemKind.Unreachable;
+		status.DockerError = exception.Message;
+	}
+
+	private static bool IsTimeout(Exception exception)
+	{
+		for (Exception current = exception; current != null; current = current.InnerException)
+		{
+			if (current is OperationCanceledException or TimeoutException)
+				return true;
+		}
+
+		return false;
 	}
 
 	public async Task<DockerFirstRunStatus> EnsureSharedServicesAsync(CancellationToken cancellationToken = default)
