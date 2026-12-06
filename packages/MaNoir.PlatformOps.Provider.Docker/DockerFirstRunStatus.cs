@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 using Docker.DotNet.Models;
 using MaNoir.PlatformOps.Core;
 
@@ -13,6 +14,12 @@ public sealed class DockerFirstRunStatus
 	public string DockerServerVersion { get; set; }
 
 	public string DockerError { get; set; }
+
+	/// <summary>Why Docker is unavailable, when it is: it did not answer in time, or it could not be reached at all.</summary>
+	public DockerProblemKind DockerProblem { get; set; }
+
+	/// <summary>How long Gaïa waited for Docker, in seconds, when <see cref="DockerProblem"/> is a timeout.</summary>
+	public int? DockerTimeoutSeconds { get; set; }
 
 	public IReadOnlyList<string> EnvironmentErrors { get; set; } = Array.Empty<string>();
 
@@ -59,6 +66,19 @@ public sealed class DockerFirstRunStatus
 		&& HasAllRequiredPluginsAvailable
 		&& SharedServices.Where(service => service.IsRequiredForMinimumVital).All(service => service.IsRunning && service.MatchesExpectedImage)
 		&& CoreServices.All(service => service.IsRunning && service.MatchesExpectedImage);
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter<DockerProblemKind>))]
+public enum DockerProblemKind
+{
+	/// <summary>Docker answered.</summary>
+	None,
+
+	/// <summary>Docker was reached but did not answer within the client timeout: often busy or stuck rather than stopped.</summary>
+	Timeout,
+
+	/// <summary>Docker could not be reached at all, for example a stopped engine or a missing socket.</summary>
+	Unreachable
 }
 
 public sealed class DockerSharedServiceStatus
