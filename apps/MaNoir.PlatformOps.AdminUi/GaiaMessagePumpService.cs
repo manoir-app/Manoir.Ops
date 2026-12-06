@@ -11,9 +11,11 @@ public sealed class GaiaMessagePumpService : BackgroundService
 	private readonly GaiaMessageRouter _messageRouter;
 	private readonly GaiaAgentRuntime _runtime;
 	private readonly GaiaOperationsService _gaia;
+	private readonly GaiaAgentLifecycleService _lifecycle;
 
-	public GaiaMessagePumpService(GaiaMessageRouter messageRouter, GaiaAgentRuntime runtime, GaiaOperationsService gaia)
+	public GaiaMessagePumpService(GaiaMessageRouter messageRouter, GaiaAgentRuntime runtime, GaiaOperationsService gaia, GaiaAgentLifecycleService lifecycle)
 	{
+		_lifecycle = lifecycle ?? throw new ArgumentNullException(nameof(lifecycle));
 		_messageRouter = messageRouter ?? throw new ArgumentNullException(nameof(messageRouter));
 		_runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
 		_gaia = gaia ?? throw new ArgumentNullException(nameof(gaia));
@@ -21,7 +23,8 @@ public sealed class GaiaMessagePumpService : BackgroundService
 
 	protected override async Task ExecuteAsync(CancellationToken stoppingToken)
 	{
-		while (!_gaia.IsMinimumVitalReady && !stoppingToken.IsCancellationRequested)
+		// The addresses of NATS and Mongo come from the shared network: connecting before Gaia joined it fails for good.
+		while (!(_gaia.IsMinimumVitalReady && _lifecycle.IsRuntimeEnvironmentReady) && !stoppingToken.IsCancellationRequested)
 			await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
 
 		if (stoppingToken.IsCancellationRequested)
