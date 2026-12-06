@@ -1,5 +1,6 @@
 using Home.Common.Messages;
 using MaNoir.PlatformOps.Core;
+using PluginCatalogEntry = MaNoir.PlatformOps.Core.PluginCatalogEntry;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using System;

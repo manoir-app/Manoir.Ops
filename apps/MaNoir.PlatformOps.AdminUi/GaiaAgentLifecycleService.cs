@@ -32,6 +32,12 @@ public sealed class GaiaAgentLifecycleService : BackgroundService
 
 	public bool IsReadyForMessages => _isRegistered && _gaia.IsMinimumVitalReady;
 
+	/// <summary>
+	/// Whether Gaia is on the shared network and knows the addresses of NATS and Mongo (set from that network).
+	/// The message pump must not connect to NATS before.
+	/// </summary>
+	public bool IsRuntimeEnvironmentReady => _isRuntimeEnvironmentConfigured;
+
 	public override async Task StartAsync(CancellationToken cancellationToken)
 	{
 		_runtime.ReportStarting();
@@ -215,7 +221,7 @@ public sealed class GaiaAgentLifecycleService : BackgroundService
 			_runtime.ReportSharedNetworkConnected(networkName);
 			return true;
 		}
-		catch (DockerApiException exception) when (exception.StatusCode == HttpStatusCode.Conflict)
+		catch (DockerApiException exception) when (IsAlreadyConnectedToNetwork(exception))
 		{
 			_isAttachedToSharedNetwork = true;
 			_hasReportedWaitingForSharedNetwork = false;
@@ -227,6 +233,22 @@ public sealed class GaiaAgentLifecycleService : BackgroundService
 			_runtime.ReportSharedNetworkConnectionFailed(networkName, exception);
 			return false;
 		}
+	}
+
+	/// <summary>
+	/// Docker refuses to connect a container that is already on the network: with a conflict, or with a "forbidden"
+	/// saying the endpoint already exists (what a restart of Gaia gets, since its container keeps its networks).
+	/// </summary>
+	public static bool IsAlreadyConnectedToNetwork(DockerApiException exception)
+	{
+		if (exception == null)
+			return false;
+
+		if (exception.StatusCode == HttpStatusCode.Conflict)
+			return true;
+
+		return exception.StatusCode == HttpStatusCode.Forbidden
+			&& (exception.ResponseBody ?? string.Empty).Contains("already exists", StringComparison.OrdinalIgnoreCase);
 	}
 
 	private static string ResolveCurrentContainerId()
