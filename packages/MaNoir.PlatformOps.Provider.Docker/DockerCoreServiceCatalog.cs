@@ -167,13 +167,7 @@ public static class DockerCoreServiceCatalog
 			? new Dictionary<string, string>(StringComparer.Ordinal)
 			: new Dictionary<string, string>(routePlan.Labels, StringComparer.Ordinal);
 
-		labels["traefik.http.routers.platform-core-admin-ui-root.rule"] = "Path(`/`)";
-		labels["traefik.http.routers.platform-core-admin-ui-root.entrypoints"] = "web";
-		labels["traefik.http.routers.platform-core-admin-ui-root.middlewares"] = "platform-core-admin-ui-root-redirect";
-		labels["traefik.http.routers.platform-core-admin-ui-root.service"] = "platform-core-admin-ui";
-		labels["traefik.http.middlewares.platform-core-admin-ui-root-redirect.redirectregex.regex"] = "^/$";
-		labels["traefik.http.middlewares.platform-core-admin-ui-root-redirect.redirectregex.replacement"] = "/platform";
-		labels["traefik.http.middlewares.platform-core-admin-ui-root-redirect.redirectregex.permanent"] = "false";
+		DockerDeploymentPlanFactory.AddRootRedirectLabels(labels, routePlan?.TraefikResourceName ?? "platform-core-admin-ui", DefaultCoreAdminUiPathPrefix, DockerDeploymentPlanFactory.PlatformRootRouterPriority);
 		return labels;
 	}
 

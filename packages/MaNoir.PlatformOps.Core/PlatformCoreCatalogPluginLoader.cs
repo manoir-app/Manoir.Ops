@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using YamlDotNet.RepresentationModel;
 
 namespace MaNoir.PlatformOps.Core;
@@ -10,6 +11,12 @@ public static class PlatformCoreCatalogPluginLoader
 	public const string PlatformPluginId = "platform";
 
 	public const string PlatformRepositoryUrl = "https://github.com/manoir-app/MaNoir.Platform";
+
+	/// <summary>The "Today" home: installed with the minimum services, and "/" leads to its admin UI.</summary>
+	public const string DailyLifeRepositoryUrl = "https://github.com/manoir-app/Manoir.DailyLife";
+
+	/// <summary>The catalog plugins every installation has besides the Platform Core: Gaia deploys them once the minimum services run.</summary>
+	public static IReadOnlyList<string> RequiredPluginRepositoryUrls { get; } = [DailyLifeRepositoryUrl];
 
 	private const string PluginDefinitionFileName = "plugin.yaml";
 
@@ -162,6 +169,20 @@ public static class PlatformCoreCatalogPluginLoader
 		};
 
 		return true;
+	}
+
+	/// <summary>Whether the plugin is part of every installation (it is deployed without being asked for, and cannot be uninstalled).</summary>
+	public static bool IsRequiredPlugin(string repositoryUrl)
+	{
+		string normalizedRepositoryUrl = repositoryUrl?.Trim().TrimEnd('/');
+		return string.Equals(normalizedRepositoryUrl, PlatformRepositoryUrl, StringComparison.OrdinalIgnoreCase)
+			|| RequiredPluginRepositoryUrls.Contains(normalizedRepositoryUrl, StringComparer.OrdinalIgnoreCase);
+	}
+
+	/// <summary>Whether "/" leads to this plugin's admin UI.</summary>
+	public static bool IsHomePlugin(string repositoryUrl)
+	{
+		return string.Equals(repositoryUrl?.Trim().TrimEnd('/'), DailyLifeRepositoryUrl, StringComparison.OrdinalIgnoreCase);
 	}
 
 	/// <summary>The id Gaia deploys a plugin under: 'platform' for the Platform Core, the repository name otherwise.</summary>

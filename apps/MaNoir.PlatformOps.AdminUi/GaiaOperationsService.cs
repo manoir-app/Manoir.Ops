@@ -483,7 +483,7 @@ public sealed class GaiaOperationsService
 	}
 
 	/// <summary>
-	/// The catalog plugins installed here: the Platform Core, the plugins recorded at installation, and the plugins that
+	/// The catalog plugins installed here: the Platform Core, the required plugins (the Today home), the plugins recorded at installation, and the plugins that
 	/// have containers (installed before the record existed; they are recorded now).
 	/// </summary>
 	private async Task<IReadOnlyList<PluginDeploymentDescriptor>> GetInstalledPluginsAsync(string pluginRepositoriesRootPath, CancellationToken cancellationToken)
@@ -549,6 +549,12 @@ public sealed class GaiaOperationsService
 			return;
 		}
 
+		foreach (string requiredRepositoryUrl in PlatformCoreCatalogPluginLoader.RequiredPluginRepositoryUrls)
+		{
+			if (!installedPlugins.Any(descriptor => string.Equals(NormalizeRepositoryUrl(descriptor.RepoUrl), requiredRepositoryUrl, StringComparison.OrdinalIgnoreCase)))
+				errors.Add("The required plugin '" + requiredRepositoryUrl + "' is not in the plugin catalog: update the catalog to install it.");
+		}
+
 		using DockerDeploymentExecutor deploymentExecutor = new DockerDeploymentExecutor();
 		foreach (PluginDeploymentDescriptor descriptor in installedPlugins)
 		{
@@ -611,8 +617,9 @@ public sealed class GaiaOperationsService
 
 	public static bool IsInstalled(PluginDeploymentDescriptor descriptor, IReadOnlySet<string> installedPluginIds)
 	{
-		// The Platform Core is always part of the installation.
+		// The Platform Core and the required plugins are always part of the installation.
 		return string.Equals(descriptor?.PluginId, PlatformCoreCatalogPluginLoader.PlatformPluginId, StringComparison.OrdinalIgnoreCase)
+			|| PlatformCoreCatalogPluginLoader.IsRequiredPlugin(descriptor?.RepoUrl)
 			|| (descriptor?.PluginId != null && installedPluginIds.Contains(descriptor.PluginId));
 	}
 

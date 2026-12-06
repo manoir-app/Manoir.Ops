@@ -33,6 +33,20 @@ public static class DockerDeploymentPlanFactory
 		string traefikMiddlewareName = CreateTraefikResourceName(descriptor.PluginId, composeServiceName, "admin-ui-strip-prefix");
 		string routerRule = $"PathPrefix(`{pathPrefix}`)";
 
+		Dictionary<string, string> labels = new Dictionary<string, string>(StringComparer.Ordinal)
+		{
+			["traefik.enable"] = "true",
+			["traefik.docker.network"] = DockerRuntimeSpecFactory.SharedNetworkName,
+			[$"traefik.http.routers.{traefikResourceName}.rule"] = routerRule,
+			[$"traefik.http.routers.{traefikResourceName}.middlewares"] = traefikMiddlewareName,
+			[$"traefik.http.routers.{traefikResourceName}.service"] = traefikResourceName,
+			[$"traefik.http.middlewares.{traefikMiddlewareName}.stripprefix.prefixes"] = pathPrefix,
+			[$"traefik.http.services.{traefikResourceName}.loadbalancer.server.port"] = descriptor.AdminUiServicePort.Value.ToString(CultureInfo.InvariantCulture)
+		};
+
+		if (PlatformCoreCatalogPluginLoader.IsHomePlugin(descriptor.RepoUrl))
+			AddRootRedirectLabels(labels, traefikResourceName, pathPrefix, HomeRootRouterPriority);
+
 		return new DockerAdminUiRoutePlan()
 		{
 			PluginId = descriptor.PluginId,
@@ -41,17 +55,32 @@ public static class DockerDeploymentPlanFactory
 			ServicePort = descriptor.AdminUiServicePort.Value,
 			TraefikResourceName = traefikResourceName,
 			RouterRule = routerRule,
-			Labels = new Dictionary<string, string>(StringComparer.Ordinal)
-			{
-				["traefik.enable"] = "true",
-				["traefik.docker.network"] = DockerRuntimeSpecFactory.SharedNetworkName,
-				[$"traefik.http.routers.{traefikResourceName}.rule"] = routerRule,
-				[$"traefik.http.routers.{traefikResourceName}.middlewares"] = traefikMiddlewareName,
-				[$"traefik.http.routers.{traefikResourceName}.service"] = traefikResourceName,
-				[$"traefik.http.middlewares.{traefikMiddlewareName}.stripprefix.prefixes"] = pathPrefix,
-				[$"traefik.http.services.{traefikResourceName}.loadbalancer.server.port"] = descriptor.AdminUiServicePort.Value.ToString(CultureInfo.InvariantCulture)
-			}
+			Labels = labels
 		};
+	}
+
+	/// <summary>Priority of the "/" router of the Today home: above the Platform Core's, which takes over when the home is not deployed.</summary>
+	public const int HomeRootRouterPriority = 100;
+
+	/// <summary>Priority of the "/" router of the Platform Core admin UI, the fallback home.</summary>
+	public const int PlatformRootRouterPriority = 1;
+
+	/// <summary>
+	/// Adds a router that redirects "/" (and only "/") to <paramref name="targetPath"/>, served by the router's own service.
+	/// Traefik keeps the router with the highest priority when several match "/".
+	/// </summary>
+	public static void AddRootRedirectLabels(IDictionary<string, string> labels, string serviceName, string targetPath, int priority)
+	{
+		string routerName = serviceName + "-root";
+		string middlewareName = serviceName + "-root-redirect";
+		labels[$"traefik.http.routers.{routerName}.rule"] = "Path(`/`)";
+		labels[$"traefik.http.routers.{routerName}.entrypoints"] = "web";
+		labels[$"traefik.http.routers.{routerName}.priority"] = priority.ToString(CultureInfo.InvariantCulture);
+		labels[$"traefik.http.routers.{routerName}.middlewares"] = middlewareName;
+		labels[$"traefik.http.routers.{routerName}.service"] = serviceName;
+		labels[$"traefik.http.middlewares.{middlewareName}.redirectregex.regex"] = "^(https?://[^/]+)?/$";
+		labels[$"traefik.http.middlewares.{middlewareName}.redirectregex.replacement"] = "${1}" + targetPath;
+		labels[$"traefik.http.middlewares.{middlewareName}.redirectregex.permanent"] = "false";
 	}
 
 	public static DockerDeploymentPlan Create(PluginDeploymentDescriptor descriptor)
