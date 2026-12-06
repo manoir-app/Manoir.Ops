@@ -63,4 +63,7 @@ public sealed class GaiaPersistedRuntimeState
 	public AdminUiDeploymentDiff[] AdminUiDeploymentDiffs { get; set; } = Array.Empty<AdminUiDeploymentDiff>();
 
 	public GaiaManagedPluginRepositoryState[] ManagedPluginRepositories { get; set; } = Array.Empty<GaiaManagedPluginRepositoryState>();
+
+	/// <summary>Repository URLs of the plugins installed here.</summary>
+	public string[] InstalledPluginRepositoryUrls { get; set; } = Array.Empty<string>();
 }

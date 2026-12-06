@@ -27,6 +27,9 @@ public sealed class GaiaOperationsService
 	private IReadOnlyList<AdminUiDeploymentProjection> _lastAdminUiDeployments = Array.Empty<AdminUiDeploymentProjection>();
 	private IReadOnlyList<AdminUiDeploymentDiff> _lastAdminUiDeploymentDiffs = Array.Empty<AdminUiDeploymentDiff>();
 	private IReadOnlyList<GaiaManagedPluginRepositoryState> _managedPluginRepositories = Array.Empty<GaiaManagedPluginRepositoryState>();
+	// The plugins installed here, by repository URL. Kept in the runtime state so that a plugin whose containers
+	// disappeared (removed by hand, failed recreation) is still known as installed and gets redeployed.
+	private readonly HashSet<string> _installedPluginRepositoryUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 	private DateTimeOffset? _lastCatalogSyncUtc;
 	private string _lastCatalogSyncError;
 	private int? _catalogPluginCount;
@@ -274,6 +277,9 @@ public sealed class GaiaOperationsService
 			_logger.LogInformation("Gaia ensure cycle started.");
 			using DockerFirstRunBootstrapper bootstrapper = new DockerFirstRunBootstrapper(_options.SharedServicesRootPath);
 			DockerFirstRunStatus status = await bootstrapper.EnsureMinimumVitalAsync(cancellationToken);
+			if (status.HasMinimumVital)
+				await EnsureInstalledPluginsDeployedAsync(status, cancellationToken);
+
 			ApplyStatus(status, isEnsureOperation: true);
 			PublishPluginRuntimeStates();
 
@@ -362,10 +368,7 @@ public sealed class GaiaOperationsService
 
 			// Only the plugins already installed here are redeployed: the catalog also lists plugins nobody installed.
 			string pluginRepositoriesRootPath = ResolvePluginRepositoriesRootPath();
-			IReadOnlySet<string> installedPluginIds = await GetDeployedPluginIdsAsync(cancellationToken);
-			IReadOnlyList<PluginDeploymentDescriptor> catalogPlugins = PlatformCoreCatalogPluginLoader.LoadAvailablePlugins(pluginRepositoriesRootPath)
-				.Where(descriptor => IsInstalled(descriptor, installedPluginIds))
-				.ToArray();
+			IReadOnlyList<PluginDeploymentDescriptor> catalogPlugins = await GetInstalledPluginsAsync(pluginRepositoriesRootPath, cancellationToken);
 
 			if (catalogPlugins.Count > 0)
 			{
@@ -469,6 +472,7 @@ public sealed class GaiaOperationsService
 			using DockerDeploymentExecutor deploymentExecutor = new DockerDeploymentExecutor();
 			await deploymentExecutor.ApplyAsync(plan, cancellationToken);
 			reportProgress?.Invoke("running", "runtime-state", "Publishing plugin runtime state.");
+			RememberInstalled(descriptor);
 			PublishPluginRuntimeState(descriptor.PluginId);
 			_logger.LogInformation("Plugin {PluginId} installed from repository {RepositoryUrl}.", descriptor.PluginId, repositoryUrl);
 		}
@@ -476,6 +480,133 @@ public sealed class GaiaOperationsService
 		{
 			_gate.Release();
 		}
+	}
+
+	/// <summary>
+	/// The catalog plugins installed here: the Platform Core, the plugins recorded at installation, and the plugins that
+	/// have containers (installed before the record existed; they are recorded now).
+	/// </summary>
+	private async Task<IReadOnlyList<PluginDeploymentDescriptor>> GetInstalledPluginsAsync(string pluginRepositoriesRootPath, CancellationToken cancellationToken)
+	{
+		IReadOnlySet<string> deployedPluginIds = await GetDeployedPluginIdsAsync(cancellationToken);
+		List<PluginDeploymentDescriptor> installed = new List<PluginDeploymentDescriptor>();
+		bool recordedNewPlugin = false;
+		foreach (PluginDeploymentDescriptor descriptor in PlatformCoreCatalogPluginLoader.LoadAvailablePlugins(pluginRepositoriesRootPath))
+		{
+			string repositoryUrl = NormalizeRepositoryUrl(descriptor.RepoUrl);
+			bool isRecorded = repositoryUrl != null && _installedPluginRepositoryUrls.Contains(repositoryUrl);
+			if (!isRecorded && !IsInstalled(descriptor, deployedPluginIds))
+				continue;
+
+			if (!isRecorded && repositoryUrl != null)
+				recordedNewPlugin |= _installedPluginRepositoryUrls.Add(repositoryUrl);
+
+			installed.Add(descriptor);
+		}
+
+		if (recordedNewPlugin)
+			TryPersistRuntimeState();
+
+		return installed;
+	}
+
+	/// <summary>
+	/// Redeploys the installed plugins that lost one of their containers (removed by hand, or a recreation that failed half way).
+	/// Containers that exist but stopped are left to their restart policy. The caller holds the gate.
+	/// </summary>
+	private async Task EnsureInstalledPluginsDeployedAsync(DockerFirstRunStatus status, CancellationToken cancellationToken)
+	{
+		List<string> messages = new List<string>(status.OperationMessages ?? Array.Empty<string>());
+		List<string> errors = new List<string>(status.OperationErrors ?? Array.Empty<string>());
+		try
+		{
+			await RedeployMissingInstalledPluginsAsync(messages, errors, cancellationToken);
+		}
+		finally
+		{
+			status.OperationMessages = messages;
+			status.OperationErrors = errors;
+		}
+	}
+
+	private async Task RedeployMissingInstalledPluginsAsync(List<string> messages, List<string> errors, CancellationToken cancellationToken)
+	{
+		IReadOnlyList<PluginDeploymentDescriptor> installedPlugins;
+		HashSet<string> containerNames;
+		try
+		{
+			installedPlugins = await GetInstalledPluginsAsync(ResolvePluginRepositoriesRootPath(), cancellationToken);
+			using DockerClient dockerClient = DockerClientFactory.CreateClient();
+			IList<ContainerListResponse> containers = await dockerClient.Containers.ListContainersAsync(new ContainersListParameters() { All = true }, cancellationToken);
+			containerNames = containers
+				.SelectMany(container => container.Names ?? Array.Empty<string>())
+				.Select(name => name.TrimStart('/'))
+				.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		}
+		catch (Exception exception) when (exception is not OperationCanceledException)
+		{
+			errors.Add("The installed plugins could not be checked: " + exception.Message);
+			return;
+		}
+
+		using DockerDeploymentExecutor deploymentExecutor = new DockerDeploymentExecutor();
+		foreach (PluginDeploymentDescriptor descriptor in installedPlugins)
+		{
+			// The Platform Core services are ensured with the core services.
+			if (string.Equals(descriptor.PluginId, PlatformCoreCatalogPluginLoader.PlatformPluginId, StringComparison.OrdinalIgnoreCase))
+				continue;
+
+			try
+			{
+				DockerDeploymentPlan plan = await DockerDeploymentPlanFactory.CreateAsync(descriptor, cancellationToken);
+				List<string> missingContainers = plan.Services
+					.Where(service => service != null)
+					.Select(service => DockerRuntimeSpecFactory.ResolveContainerName(plan.PluginId, service))
+					.Where(name => !containerNames.Contains(name))
+					.ToList();
+				if (missingContainers.Count == 0)
+					continue;
+
+				messages.Add("Plugin '" + descriptor.PluginId + "' is missing " + string.Join(", ", missingContainers) + ": redeploying it.");
+				await deploymentExecutor.ApplyAsync(plan, cancellationToken);
+				messages.Add("Plugin '" + descriptor.PluginId + "' redeployed.");
+			}
+			catch (Exception exception) when (exception is not OperationCanceledException)
+			{
+				errors.Add("Plugin '" + descriptor.PluginId + "' could not be redeployed: " + exception.Message);
+			}
+		}
+	}
+
+	/// <summary>Records a plugin as installed and shows its admin UI in the deployments list.</summary>
+	private void RememberInstalled(PluginDeploymentDescriptor descriptor)
+	{
+		string repositoryUrl = NormalizeRepositoryUrl(descriptor?.RepoUrl);
+		if (repositoryUrl != null)
+			_installedPluginRepositoryUrls.Add(repositoryUrl);
+
+		try
+		{
+			AdminUiDeploymentProjection projection = AdminUiDeploymentProjectionFactory.Create(descriptor);
+			List<AdminUiDeploymentProjection> deployments = _lastAdminUiDeployments
+				.Where(deployment => !string.Equals(deployment?.PluginId, descriptor.PluginId, StringComparison.OrdinalIgnoreCase))
+				.ToList();
+			deployments.Add(projection);
+			_lastAdminUiDeploymentDiffs = BuildAdminUiDeploymentDiffs(_lastAdminUiDeployments, deployments);
+			_lastAdminUiDeployments = deployments;
+		}
+		catch (Exception exception)
+		{
+			_logger.LogWarning(exception, "Gaia could not describe the admin UI of plugin {PluginId}.", descriptor?.PluginId);
+		}
+
+		TryPersistRuntimeState();
+	}
+
+	private static string NormalizeRepositoryUrl(string repositoryUrl)
+	{
+		string value = repositoryUrl?.Trim().TrimEnd('/');
+		return string.IsNullOrWhiteSpace(value) ? null : value;
 	}
 
 	public static bool IsInstalled(PluginDeploymentDescriptor descriptor, IReadOnlySet<string> installedPluginIds)
@@ -616,6 +747,12 @@ public sealed class GaiaOperationsService
 			_lastAdminUiDeployments = state.AdminUiDeployments ?? Array.Empty<AdminUiDeploymentProjection>();
 			_lastAdminUiDeploymentDiffs = state.AdminUiDeploymentDiffs ?? Array.Empty<AdminUiDeploymentDiff>();
 			_managedPluginRepositories = state.ManagedPluginRepositories ?? Array.Empty<GaiaManagedPluginRepositoryState>();
+			foreach (string repositoryUrl in state.InstalledPluginRepositoryUrls ?? Array.Empty<string>())
+			{
+				string normalizedRepositoryUrl = NormalizeRepositoryUrl(repositoryUrl);
+				if (normalizedRepositoryUrl != null)
+					_installedPluginRepositoryUrls.Add(normalizedRepositoryUrl);
+			}
 			_logger.LogInformation("Gaia runtime state restored from {StateFilePath}.", _runtimeStateStore.StateFilePath);
 		}
 		catch (Exception exception)
@@ -635,6 +772,7 @@ public sealed class GaiaOperationsService
 				AdminUiDeployments = _lastAdminUiDeployments?.ToArray() ?? Array.Empty<AdminUiDeploymentProjection>(),
 				AdminUiDeploymentDiffs = _lastAdminUiDeploymentDiffs?.ToArray() ?? Array.Empty<AdminUiDeploymentDiff>()
 				,ManagedPluginRepositories = _managedPluginRepositories?.ToArray() ?? Array.Empty<GaiaManagedPluginRepositoryState>()
+				,InstalledPluginRepositoryUrls = _installedPluginRepositoryUrls.OrderBy(url => url, StringComparer.OrdinalIgnoreCase).ToArray()
 			});
 		}
 		catch (Exception exception)
