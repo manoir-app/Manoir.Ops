@@ -42,6 +42,9 @@ public sealed class GaiaMessageRouter
 			case GaiaPluginInstallationMessage.StatusTopicName:
 				return GetPluginInstallationStatus(messageBody);
 
+			case GaiaPluginCatalogRequest.TopicName:
+				return GetPluginCatalog(messageBody);
+
 			case "gaia.stop":
 				_logger.LogWarning("Gaia received a stop request over NATS.");
 				_hostApplicationLifetime.StopApplication();
@@ -79,6 +82,34 @@ public sealed class GaiaMessageRouter
 				_logger.LogError(exception, "Gaia could not execute the operation {OperationName} triggered by topic {Topic}.", operationName, topic);
 			}
 		});
+	}
+
+	private MessageResponse GetPluginCatalog(string messageBody)
+	{
+		GaiaPluginCatalogRequest request = string.IsNullOrWhiteSpace(messageBody)
+			? new GaiaPluginCatalogRequest()
+			: JsonConvert.DeserializeObject<GaiaPluginCatalogRequest>(messageBody) ?? new GaiaPluginCatalogRequest();
+
+		try
+		{
+			GaiaPluginCatalogSnapshot catalog = _gaia.GetPluginCatalogAsync(request.Refresh, _hostApplicationLifetime.ApplicationStopping).GetAwaiter().GetResult();
+			return new GaiaPluginCatalogResponse()
+			{
+				Response = "ok",
+				Plugins = catalog.Plugins,
+				SyncedAtUtc = catalog.SyncedAtUtc,
+				SyncError = catalog.SyncError
+			};
+		}
+		catch (Exception exception)
+		{
+			_logger.LogError(exception, "Gaia could not list the plugin catalog.");
+			return new GaiaPluginCatalogResponse()
+			{
+				Response = "fail",
+				SyncError = exception.Message
+			};
+		}
 	}
 
 	private MessageResponse AcceptPluginInstallation(string messageBody)

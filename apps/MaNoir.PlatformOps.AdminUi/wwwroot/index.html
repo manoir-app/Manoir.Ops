@@ -249,7 +249,7 @@
       'Failed': 'Échec',
       'Confirm restart': 'Confirmer le redémarrage',
       'Restart and update modules?': 'Redémarrer et mettre à jour les modules ?',
-      'Gaïa fetches the latest versions then restarts every module. They may be unavailable for a few moments.': 'Gaïa récupère les dernières versions puis relance tous les modules. Ils peuvent être indisponibles quelques instants.',
+      'Gaïa fetches the latest images then restarts the installed modules. They may be unavailable for a few moments. To see new modules or versions, update the catalog first.': 'Gaïa récupère les dernières images puis relance les modules installés. Ils peuvent être indisponibles quelques instants. Pour voir de nouveaux modules ou versions, mettez d’abord le catalogue à jour.',
       'Restart': 'Redémarrer',
       'Cancel': 'Annuler',
       'Confirm reset': 'Confirmer la réinitialisation',
@@ -315,6 +315,11 @@
       'Gaïa is resetting the shared services': 'Gaïa réinitialise les services partagés',
       'Services are deleted then redeployed. Modules are cut off in the meantime.': 'Les services sont supprimés puis redéployés. Les modules sont coupés pendant ce temps.',
       'Shared services reset': 'Services partagés réinitialisés',
+      'Update the catalog': 'Mettre à jour le catalogue',
+      'Gaïa is updating the module catalog': 'Gaïa met à jour le catalogue des modules',
+      'New modules and versions become available. Nothing is deployed.': 'Les nouveaux modules et versions deviennent disponibles. Rien n’est déployé.',
+      'Catalog updated': 'Catalogue mis à jour',
+      'The catalog could not be updated.': 'Le catalogue n’a pas pu être mis à jour.',
       'The operation failed': 'L’opération a échoué',
       'The request failed.': 'La requête a échoué.',
       'Nothing to deploy.': 'Rien à déployer.',
@@ -340,6 +345,7 @@
       [/^(\d+) services? deployed$/, (m, n) => `${n} ${n > 1 ? 'services déployés' : 'service déployé'}`],
       [/^(\d+) modules? redeployed$/, (m, n) => `${n} ${n > 1 ? 'modules redéployés' : 'module redéployé'}`],
       [/^(\d+) to fix$/, '$1 à corriger'],
+      [/^(\d+) modules? in the catalog\.$/, (m, n) => `${n} ${n > 1 ? 'modules dans le catalogue' : 'module dans le catalogue'}.`],
       [/^Docker did not answer within (\d+) seconds\.$/, 'Docker n’a pas répondu en $1 secondes.'],
       [/^Docker is running but did not answer within (\d+) seconds\. It may be busy, for example downloading an image, or stuck, for example on a full disk\.$/, 'Docker tourne mais n’a pas répondu en $1 secondes. Il est peut-être occupé, par exemple à télécharger une image, ou bloqué, par exemple par un disque plein.'],
       [/^(\d+) added$/, (m, n) => `${n} ${n > 1 ? 'ajoutées' : 'ajoutée'}`],
@@ -453,6 +459,12 @@
         busyDetail: 'Modules are restarted one by one. They may be unavailable for a few moments.',
         doneTitle: 'Modules restarted'
       },
+      catalog: {
+        url: '/api/ops/gaia/refresh-plugin-catalog',
+        busyTitle: 'Gaïa is updating the module catalog',
+        busyDetail: 'New modules and versions become available. Nothing is deployed.',
+        doneTitle: 'Catalog updated'
+      },
       reset: {
         url: '/api/ops/gaia/reset-shared-services',
         busyTitle: 'Gaïa is resetting the shared services',
@@ -533,6 +545,12 @@
     }
 
     function summarize(op, state) {
+      if (op === OPERATIONS.catalog) {
+        const syncError = state?.catalogSyncError;
+        return syncError
+          ? { kind: 'bad', title: op.doneTitle, detail: tr('The catalog could not be updated.'), error: syncError }
+          : { kind: 'ok', title: op.doneTitle, detail: tr(plural(state?.catalogPluginCount || 0, 'module', 'modules') + ' in the catalog.'), error: null };
+      }
       const status = state?.lastStatus || {};
       const parts = [];
       const services = (status.deployedSharedServices?.length || 0) + (status.deployedCoreServices?.length || 0);
@@ -624,6 +642,7 @@
               app.busy && app.busy.title === OPERATIONS.ensure.busyTitle ? 'Restarting…' : 'Restart the essentials')
           : null,
         h('button', { class: dockerOk ? 'btn' : 'btn primary', disabled: disabled, onclick: () => runOperation('inspect') }, icon('refresh', 20), 'Check status'),
+        h('button', { class: 'btn link', disabled: disabled, onclick: () => runOperation('catalog') }, 'Update the catalog'),
         dockerOk ? h('button', { class: 'btn link', disabled: disabled, onclick: () => { app.confirm = 'restart'; render(); } }, 'Restart and update modules') : null,
         dockerOk ? h('button', { class: 'btn danger-link', disabled: disabled, onclick: () => { app.confirm = 'reset'; app.wipeData = false; render(); } }, 'Reset shared services') : null);
       out.push(actions);
@@ -713,7 +732,7 @@
     function restartConfirm() {
       return h('section', { class: 'confirm soft', role: 'group', 'aria-label': 'Confirm restart' },
         h('h3', {}, 'Restart and update modules?'),
-        h('div', {}, 'Gaïa fetches the latest versions then restarts every module. They may be unavailable for a few moments.'),
+        h('div', {}, 'Gaïa fetches the latest images then restarts the installed modules. They may be unavailable for a few moments. To see new modules or versions, update the catalog first.'),
         h('div', { class: 'actions', style: 'margin-top:16px' },
           h('button', { class: 'btn primary', onclick: () => runOperation('restart') }, 'Restart'),
           h('button', { class: 'btn', onclick: () => { app.confirm = null; render(); } }, 'Cancel')));

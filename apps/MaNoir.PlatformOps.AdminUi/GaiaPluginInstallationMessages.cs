@@ -1,4 +1,5 @@
 using Home.Common.Messages;
+using MaNoir.PlatformOps.Core;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using System;
@@ -51,6 +52,27 @@ public sealed class GaiaPluginInstallationStatusResponse : MessageResponse
     public string Step { get; set; }
 
     public string Message { get; set; }
+}
+
+/// <summary>Asks Gaia for the plugins its catalog offers; Refresh pulls the catalog repositories first.</summary>
+public sealed class GaiaPluginCatalogRequest : BaseMessage
+{
+    public const string TopicName = "system.extensions.catalog";
+
+    public GaiaPluginCatalogRequest() : base(TopicName)
+    {
+    }
+
+    public bool Refresh { get; set; }
+}
+
+public sealed class GaiaPluginCatalogResponse : MessageResponse
+{
+    public IReadOnlyList<PluginCatalogEntry> Plugins { get; set; } = Array.Empty<PluginCatalogEntry>();
+
+    public DateTimeOffset? SyncedAtUtc { get; set; }
+
+    public string SyncError { get; set; }
 }
 
 public sealed class PluginRuntimeStateMessage : BaseMessage

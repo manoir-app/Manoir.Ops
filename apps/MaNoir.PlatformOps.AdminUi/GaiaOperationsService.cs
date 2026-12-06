@@ -27,6 +27,12 @@ public sealed class GaiaOperationsService
 	private IReadOnlyList<AdminUiDeploymentProjection> _lastAdminUiDeployments = Array.Empty<AdminUiDeploymentProjection>();
 	private IReadOnlyList<AdminUiDeploymentDiff> _lastAdminUiDeploymentDiffs = Array.Empty<AdminUiDeploymentDiff>();
 	private IReadOnlyList<GaiaManagedPluginRepositoryState> _managedPluginRepositories = Array.Empty<GaiaManagedPluginRepositoryState>();
+	private DateTimeOffset? _lastCatalogSyncUtc;
+	private string _lastCatalogSyncError;
+	private int? _catalogPluginCount;
+
+	// A catalog update requested over NATS gives up waiting for a running operation after this delay.
+	private static readonly TimeSpan CatalogSyncGateTimeout = TimeSpan.FromSeconds(10);
 
 	public GaiaOperationsService(GaiaOptions options, ILogger<GaiaOperationsService> logger)
 	{
@@ -126,28 +132,104 @@ public sealed class GaiaOperationsService
 		await _gate.WaitAsync(cancellationToken);
 		try
 		{
-			string pluginRepositoriesRootPath = ResolvePluginRepositoriesRootPath();
-			GaiaPluginRepositoryManager repositoryManager = new GaiaPluginRepositoryManager();
-			GaiaPluginRepositoryConfiguration configuration = repositoryManager.ResolveConfiguration(
-				_managedPluginRepositories.Select(repository => repository.RepositoryUrl).ToArray());
-			GaiaPluginRepositorySyncResult syncResult = await repositoryManager.SyncAsync(
-				pluginRepositoriesRootPath,
-				configuration.RepositoryUrls,
-				_managedPluginRepositories,
-				cancellationToken);
-
-			if (syncResult.Errors.Count > 0)
-				throw new InvalidOperationException(string.Join(" | ", syncResult.Errors));
-
-			_managedPluginRepositories = syncResult.ManagedRepositories;
-			TryPersistRuntimeState();
-			foreach (string message in syncResult.Messages)
-				_logger.LogInformation("{RepositoryMessage}", message);
+			IReadOnlyList<string> errors = await SyncPluginCatalogUnderGateAsync(cancellationToken);
+			if (errors.Count > 0)
+				throw new InvalidOperationException(string.Join(" | ", errors));
 		}
 		finally
 		{
 			_gate.Release();
 		}
+	}
+
+	/// <summary>
+	/// The plugins the local catalog offers. With <paramref name="refresh"/>, the catalog repositories are pulled first;
+	/// when another operation (a deployment) keeps running, the current catalog is returned with a busy notice instead of waiting.
+	/// </summary>
+	public async Task<GaiaPluginCatalogSnapshot> GetPluginCatalogAsync(bool refresh, CancellationToken cancellationToken = default)
+	{
+		if (refresh)
+		{
+			if (await _gate.WaitAsync(CatalogSyncGateTimeout, cancellationToken))
+			{
+				try
+				{
+					await SyncPluginCatalogUnderGateAsync(cancellationToken);
+				}
+				finally
+				{
+					_gate.Release();
+				}
+			}
+			else
+			{
+				return new GaiaPluginCatalogSnapshot()
+				{
+					Plugins = PluginCatalogReader.Read(ResolvePluginRepositoriesRootPath()),
+					SyncedAtUtc = _lastCatalogSyncUtc,
+					SyncError = "Gaia is busy with another operation; the catalog was not updated."
+				};
+			}
+		}
+
+		return new GaiaPluginCatalogSnapshot()
+		{
+			Plugins = PluginCatalogReader.Read(ResolvePluginRepositoriesRootPath()),
+			SyncedAtUtc = _lastCatalogSyncUtc,
+			SyncError = _lastCatalogSyncError
+		};
+	}
+
+	/// <summary>Pulls the catalog repositories: new plugins and versions become available, nothing is deployed.</summary>
+	public async Task<GaiaDashboardState> RefreshPluginCatalogAsync(CancellationToken cancellationToken = default)
+	{
+		await _gate.WaitAsync(cancellationToken);
+		try
+		{
+			_logger.LogInformation("Gaia plugin catalog update started.");
+			await SyncPluginCatalogUnderGateAsync(cancellationToken);
+			return CreateSnapshot();
+		}
+		finally
+		{
+			_gate.Release();
+		}
+	}
+
+	/// <summary>Pulls the catalog repositories. The caller holds the gate.</summary>
+	private async Task<IReadOnlyList<string>> SyncPluginCatalogUnderGateAsync(CancellationToken cancellationToken)
+	{
+		string pluginRepositoriesRootPath = ResolvePluginRepositoriesRootPath();
+		GaiaPluginRepositoryManager repositoryManager = new GaiaPluginRepositoryManager();
+		GaiaPluginRepositoryConfiguration configuration = repositoryManager.ResolveConfiguration(
+			_managedPluginRepositories.Select(repository => repository.RepositoryUrl).ToArray());
+		GaiaPluginRepositorySyncResult syncResult;
+		try
+		{
+			syncResult = await repositoryManager.SyncAsync(
+				pluginRepositoriesRootPath,
+				configuration.RepositoryUrls,
+				_managedPluginRepositories,
+				cancellationToken);
+		}
+		catch (Exception exception) when (exception is not OperationCanceledException)
+		{
+			_lastCatalogSyncError = exception.Message;
+			_logger.LogWarning(exception, "Gaia could not synchronize the plugin catalog.");
+			return new[] { exception.Message };
+		}
+
+		_lastCatalogSyncUtc = DateTimeOffset.UtcNow;
+		_lastCatalogSyncError = syncResult.Errors.Count > 0 ? string.Join(" | ", syncResult.Errors) : null;
+		_catalogPluginCount = PluginCatalogReader.Read(pluginRepositoriesRootPath).Count;
+		_managedPluginRepositories = syncResult.ManagedRepositories;
+		TryPersistRuntimeState();
+		foreach (string message in syncResult.Messages)
+			_logger.LogInformation("{RepositoryMessage}", message);
+		foreach (string error in syncResult.Errors)
+			_logger.LogWarning("{RepositoryError}", error);
+
+		return syncResult.Errors;
 	}
 
 	public async Task<GaiaDashboardState> InspectAsync(CancellationToken cancellationToken = default)
@@ -278,8 +360,12 @@ public sealed class GaiaOperationsService
 			List<string> deployedPlugins = new List<string>();
 			List<AdminUiDeploymentProjection> currentAdminUiDeployments = new List<AdminUiDeploymentProjection>();
 
+			// Only the plugins already installed here are redeployed: the catalog also lists plugins nobody installed.
 			string pluginRepositoriesRootPath = ResolvePluginRepositoriesRootPath();
-			IReadOnlyList<PluginDeploymentDescriptor> catalogPlugins = PlatformCoreCatalogPluginLoader.LoadAvailablePlugins(pluginRepositoriesRootPath);
+			IReadOnlySet<string> installedPluginIds = await GetDeployedPluginIdsAsync(cancellationToken);
+			IReadOnlyList<PluginDeploymentDescriptor> catalogPlugins = PlatformCoreCatalogPluginLoader.LoadAvailablePlugins(pluginRepositoriesRootPath)
+				.Where(descriptor => IsInstalled(descriptor, installedPluginIds))
+				.ToArray();
 
 			if (catalogPlugins.Count > 0)
 			{
@@ -392,6 +478,24 @@ public sealed class GaiaOperationsService
 		}
 	}
 
+	public static bool IsInstalled(PluginDeploymentDescriptor descriptor, IReadOnlySet<string> installedPluginIds)
+	{
+		// The Platform Core is always part of the installation.
+		return string.Equals(descriptor?.PluginId, PlatformCoreCatalogPluginLoader.PlatformPluginId, StringComparison.OrdinalIgnoreCase)
+			|| (descriptor?.PluginId != null && installedPluginIds.Contains(descriptor.PluginId));
+	}
+
+	/// <summary>The plugins that have at least one container here, running or not.</summary>
+	private static async Task<IReadOnlySet<string>> GetDeployedPluginIdsAsync(CancellationToken cancellationToken)
+	{
+		using DockerClient dockerClient = DockerClientFactory.CreateClient();
+		IList<ContainerListResponse> containers = await dockerClient.Containers.ListContainersAsync(new ContainersListParameters() { All = true }, cancellationToken);
+		return containers
+			.Select(container => container.Labels != null && container.Labels.TryGetValue("manoir.plugin-id", out string value) ? value : null)
+			.Where(value => !string.IsNullOrWhiteSpace(value))
+			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+	}
+
 	private void PublishPluginRuntimeStates()
 	{
 		try
@@ -492,7 +596,10 @@ public sealed class GaiaOperationsService
 			AdminUiDeploymentDiffs = _lastAdminUiDeploymentDiffs,
 			LastInspectionUtc = _lastInspectionUtc,
 			LastEnsureUtc = _lastEnsureUtc,
-			LastError = _lastError
+			LastError = _lastError,
+			CatalogSyncedAtUtc = _lastCatalogSyncUtc,
+			CatalogSyncError = _lastCatalogSyncError,
+			CatalogPluginCount = _catalogPluginCount
 		};
 	}
 
@@ -635,6 +742,15 @@ public sealed class GaiaOperationsService
 	}
 }
 
+public sealed class GaiaPluginCatalogSnapshot
+{
+	public IReadOnlyList<PluginCatalogEntry> Plugins { get; set; } = Array.Empty<PluginCatalogEntry>();
+
+	public DateTimeOffset? SyncedAtUtc { get; set; }
+
+	public string SyncError { get; set; }
+}
+
 public sealed class GaiaDashboardState
 {
 	public GaiaOptions Options { get; set; }
@@ -650,6 +766,13 @@ public sealed class GaiaDashboardState
 	public DateTimeOffset? LastEnsureUtc { get; set; }
 
 	public string LastError { get; set; }
+
+	public DateTimeOffset? CatalogSyncedAtUtc { get; set; }
+
+	public string CatalogSyncError { get; set; }
+
+	/// <summary>Plugins the catalog offered at its last update; null before the first one.</summary>
+	public int? CatalogPluginCount { get; set; }
 }
 
 public sealed class GaiaAdminUiRouteDiagnostic
