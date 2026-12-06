@@ -348,6 +348,43 @@ services:
 	}
 
 	[TestMethod]
+	public void CreateAdminUiRoutePlan_ShouldLeadTheRootToDailyLifeAheadOfThePlatformFallback()
+	{
+		PluginDeploymentDescriptor dailyLife = new PluginDeploymentDescriptor()
+		{
+			PluginId = "Manoir.DailyLife",
+			RepoUrl = "https://github.com/manoir-app/Manoir.DailyLife",
+			AdminUiPathPrefix = "/today",
+			AdminUiServiceName = "admin-ui",
+			AdminUiServicePort = 8080
+		};
+
+		DockerAdminUiRoutePlan routePlan = DockerDeploymentPlanFactory.CreateAdminUiRoutePlan(dailyLife);
+		string root = "traefik.http.routers." + routePlan.TraefikResourceName + "-root";
+		string redirect = "traefik.http.middlewares." + routePlan.TraefikResourceName + "-root-redirect.redirectregex";
+
+		Assert.AreEqual("Path(`/`)", routePlan.Labels[root + ".rule"]);
+		Assert.AreEqual(DockerDeploymentPlanFactory.RootRouterPriority, routePlan.Labels[root + ".priority"]);
+		Assert.AreEqual("/today", routePlan.Labels[redirect + ".replacement"]);
+		Assert.IsTrue(int.Parse(DockerDeploymentPlanFactory.RootRouterPriority) > int.Parse(DockerDeploymentPlanFactory.FallbackRootRouterPriority));
+	}
+
+	[TestMethod]
+	public void CreateAdminUiRoutePlan_ShouldNotTakeTheRootForOtherModules()
+	{
+		DockerAdminUiRoutePlan routePlan = DockerDeploymentPlanFactory.CreateAdminUiRoutePlan(new PluginDeploymentDescriptor()
+		{
+			PluginId = "Manoir.Inventory",
+			RepoUrl = "https://github.com/manoir-app/Manoir.Inventory",
+			AdminUiPathPrefix = "/inventory",
+			AdminUiServiceName = "admin-ui",
+			AdminUiServicePort = 8080
+		});
+
+		Assert.IsFalse(routePlan.Labels.Keys.Any(key => key.EndsWith("-root.rule", StringComparison.Ordinal)));
+	}
+
+	[TestMethod]
 	public void Create_ShouldRewriteAllPluginImageTagsToDevForDevelopmentInstance()
 	{
 		using EnvironmentVariableScope apiKeyScope = new EnvironmentVariableScope(PlatformOpsSecretsRuntimeGuard.ApiKeyEnvironmentVariableName, "test-primary-key");

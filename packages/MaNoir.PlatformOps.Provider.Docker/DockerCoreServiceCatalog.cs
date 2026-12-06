@@ -169,6 +169,8 @@ public static class DockerCoreServiceCatalog
 
 		labels["traefik.http.routers.platform-core-admin-ui-root.rule"] = "Path(`/`)";
 		labels["traefik.http.routers.platform-core-admin-ui-root.entrypoints"] = "web";
+		// Only a fallback: DailyLife owns "/" when it is deployed.
+		labels["traefik.http.routers.platform-core-admin-ui-root.priority"] = DockerDeploymentPlanFactory.FallbackRootRouterPriority;
 		labels["traefik.http.routers.platform-core-admin-ui-root.middlewares"] = "platform-core-admin-ui-root-redirect";
 		labels["traefik.http.routers.platform-core-admin-ui-root.service"] = "platform-core-admin-ui";
 		labels["traefik.http.middlewares.platform-core-admin-ui-root-redirect.redirectregex.regex"] = "^/$";

@@ -93,6 +93,16 @@ public sealed class PluginCatalogReaderTests
 		Assert.IsFalse(GaiaOperationsService.IsInstalled(new PluginDeploymentDescriptor() { PluginId = "Manoir.Inventory" }, deployed));
 	}
 
+	[TestMethod]
+	public void IsInstalled_ShouldAlwaysKeepDailyLifeEvenWithoutContainers()
+	{
+		HashSet<string> deployed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+		Assert.IsTrue(GaiaOperationsService.IsInstalled(
+			new PluginDeploymentDescriptor() { PluginId = "Manoir.DailyLife", RepoUrl = "https://github.com/manoir-app/Manoir.DailyLife/" },
+			deployed));
+	}
+
 	private string WritePlugin(string relativePath, string repositoryUrl, string displayName, string extraYaml)
 	{
 		string pluginPath = Path.Combine(_rootPath, relativePath);

@@ -79,6 +79,7 @@ public sealed class DockerCoreServiceCatalogTests
 		Assert.AreEqual("/platform", plan.Services[0].Labels["traefik.http.middlewares.platform-core-admin-ui-strip-prefix.stripprefix.prefixes"]);
 		Assert.AreEqual("8080", plan.Services[0].Labels["traefik.http.services.platform-core-admin-ui.loadbalancer.server.port"]);
 		Assert.AreEqual("Path(`/`)", plan.Services[0].Labels["traefik.http.routers.platform-core-admin-ui-root.rule"]);
+		Assert.AreEqual(DockerDeploymentPlanFactory.FallbackRootRouterPriority, plan.Services[0].Labels["traefik.http.routers.platform-core-admin-ui-root.priority"]);
 		Assert.AreEqual("platform-core-admin-ui-root-redirect", plan.Services[0].Labels["traefik.http.routers.platform-core-admin-ui-root.middlewares"]);
 		Assert.AreEqual("/platform", plan.Services[0].Labels["traefik.http.middlewares.platform-core-admin-ui-root-redirect.redirectregex.replacement"]);
 		Assert.AreEqual(DockerImagePullPolicy.Always, plan.Services[0].ImagePullPolicy);

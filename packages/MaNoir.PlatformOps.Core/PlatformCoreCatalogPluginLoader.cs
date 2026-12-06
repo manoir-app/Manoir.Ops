@@ -11,7 +11,25 @@ public static class PlatformCoreCatalogPluginLoader
 
 	public const string PlatformRepositoryUrl = "https://github.com/manoir-app/MaNoir.Platform";
 
+	/// <summary>
+	/// DailyLife is the root of the "Aujourd'hui" domain: like the Platform it is part of every installation, and "/" leads to its home page.
+	/// </summary>
+	public const string DailyLifeRepositoryUrl = "https://github.com/manoir-app/Manoir.DailyLife";
+
 	private const string PluginDefinitionFileName = "plugin.yaml";
+
+	/// <summary>True for the modules that are part of every installation: the Platform Core and DailyLife.</summary>
+	public static bool IsRequiredPlugin(PluginDeploymentDescriptor descriptor)
+	{
+		return string.Equals(descriptor?.PluginId, PlatformPluginId, StringComparison.OrdinalIgnoreCase)
+			|| IsDailyLife(descriptor);
+	}
+
+	/// <summary>True for the module "/" leads to.</summary>
+	public static bool IsDailyLife(PluginDeploymentDescriptor descriptor)
+	{
+		return string.Equals(descriptor?.RepoUrl?.Trim().TrimEnd('/'), DailyLifeRepositoryUrl, StringComparison.OrdinalIgnoreCase);
+	}
 
 	public static bool TryLoad(string pluginRepositoriesRootPath, out PluginDeploymentDescriptor descriptor, out string error)
 	{

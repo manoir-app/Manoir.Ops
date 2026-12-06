@@ -611,8 +611,8 @@ public sealed class GaiaOperationsService
 
 	public static bool IsInstalled(PluginDeploymentDescriptor descriptor, IReadOnlySet<string> installedPluginIds)
 	{
-		// The Platform Core is always part of the installation.
-		return string.Equals(descriptor?.PluginId, PlatformCoreCatalogPluginLoader.PlatformPluginId, StringComparison.OrdinalIgnoreCase)
+		// The Platform Core and DailyLife are always part of the installation.
+		return PlatformCoreCatalogPluginLoader.IsRequiredPlugin(descriptor)
 			|| (descriptor?.PluginId != null && installedPluginIds.Contains(descriptor.PluginId));
 	}
 

@@ -33,7 +33,7 @@ public static class DockerDeploymentPlanFactory
 		string traefikMiddlewareName = CreateTraefikResourceName(descriptor.PluginId, composeServiceName, "admin-ui-strip-prefix");
 		string routerRule = $"PathPrefix(`{pathPrefix}`)";
 
-		return new DockerAdminUiRoutePlan()
+		DockerAdminUiRoutePlan routePlan = new DockerAdminUiRoutePlan()
 		{
 			PluginId = descriptor.PluginId,
 			PublicBasePath = pathPrefix,
@@ -52,6 +52,36 @@ public static class DockerDeploymentPlanFactory
 				[$"traefik.http.services.{traefikResourceName}.loadbalancer.server.port"] = descriptor.AdminUiServicePort.Value.ToString(CultureInfo.InvariantCulture)
 			}
 		};
+
+		if (PlatformCoreCatalogPluginLoader.IsDailyLife(descriptor))
+		{
+			Dictionary<string, string> labelsWithRoot = new Dictionary<string, string>(routePlan.Labels, StringComparer.Ordinal);
+			AddRootRedirectLabels(labelsWithRoot, traefikResourceName, pathPrefix);
+			routePlan.Labels = labelsWithRoot;
+		}
+
+		return routePlan;
+	}
+
+	/// <summary>The priority of the DailyLife root router: it wins over the Platform fallback below.</summary>
+	public const string RootRouterPriority = "100";
+
+	/// <summary>The priority of the Platform root router: it only answers when DailyLife is not there.</summary>
+	public const string FallbackRootRouterPriority = "1";
+
+	/// <summary>"/" leads to the home of the module (its path prefix; the module redirects to its first page).</summary>
+	private static void AddRootRedirectLabels(Dictionary<string, string> labels, string traefikResourceName, string pathPrefix)
+	{
+		string routerName = traefikResourceName + "-root";
+		string middlewareName = traefikResourceName + "-root-redirect";
+		labels[$"traefik.http.routers.{routerName}.rule"] = "Path(`/`)";
+		labels[$"traefik.http.routers.{routerName}.entrypoints"] = "web";
+		labels[$"traefik.http.routers.{routerName}.priority"] = RootRouterPriority;
+		labels[$"traefik.http.routers.{routerName}.middlewares"] = middlewareName;
+		labels[$"traefik.http.routers.{routerName}.service"] = traefikResourceName;
+		labels[$"traefik.http.middlewares.{middlewareName}.redirectregex.regex"] = "^/$";
+		labels[$"traefik.http.middlewares.{middlewareName}.redirectregex.replacement"] = pathPrefix;
+		labels[$"traefik.http.middlewares.{middlewareName}.redirectregex.permanent"] = "false";
 	}
 
 	public static DockerDeploymentPlan Create(PluginDeploymentDescriptor descriptor)
