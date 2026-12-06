@@ -11,7 +11,8 @@ public sealed class GaiaAgentRuntime
 	private static readonly string[] FixedMessageTopics =
 	[
 		"gaia.>",
-		GaiaPluginInstallationMessage.TopicName,
+		// Install, install status, catalog, create, restart, terminate: everything the router handles for extensions.
+		"system.extensions.>",
 		"security.>",
 		"monitoring.>"
 	];
