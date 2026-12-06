@@ -1,5 +1,7 @@
 using Home.Common.Messages;
 using MaNoir.PlatformOps.Core;
+// Home.Common now ships its own PluginCatalogEntry; Gaia keeps publishing the one it reads from the catalog.
+using PluginCatalogEntry = MaNoir.PlatformOps.Core.PluginCatalogEntry;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Converters;
 using System;
