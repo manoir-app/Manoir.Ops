@@ -215,7 +215,7 @@ public sealed class GaiaAgentLifecycleService : BackgroundService
 			_runtime.ReportSharedNetworkConnected(networkName);
 			return true;
 		}
-		catch (DockerApiException exception) when (exception.StatusCode == HttpStatusCode.Conflict)
+		catch (DockerApiException exception) when (IsAlreadyConnected(exception))
 		{
 			_isAttachedToSharedNetwork = true;
 			_hasReportedWaitingForSharedNetwork = false;
@@ -227,6 +227,17 @@ public sealed class GaiaAgentLifecycleService : BackgroundService
 			_runtime.ReportSharedNetworkConnectionFailed(networkName, exception);
 			return false;
 		}
+	}
+
+	// Restarting the container keeps its endpoint on the network: Docker then answers 403 "endpoint with name ... already exists
+	// in network ..." (older engines answer 409). Either way the container is attached, which is what is wanted.
+	private static bool IsAlreadyConnected(DockerApiException exception)
+	{
+		if (exception.StatusCode == HttpStatusCode.Conflict)
+			return true;
+
+		return exception.StatusCode == HttpStatusCode.Forbidden
+			&& (exception.ResponseBody?.Contains("already exists in network", StringComparison.OrdinalIgnoreCase) ?? false);
 	}
 
 	private static string ResolveCurrentContainerId()
