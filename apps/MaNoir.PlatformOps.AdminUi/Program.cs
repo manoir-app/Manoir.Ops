@@ -36,6 +36,9 @@ app.MapPost("/api/ops/gaia/ensure-shared-services", async (GaiaOperationsService
 app.MapPost("/api/ops/gaia/refresh-and-restart-all-plugins", async (GaiaOperationsService gaia, CancellationToken cancellationToken) => Results.Ok(await gaia.RefreshAndRestartAllPluginsAsync(cancellationToken)));
 app.MapPost("/api/ops/gaia/reset-shared-services", async (GaiaOperationsService gaia, ResetSharedServicesRequest request, CancellationToken cancellationToken) => Results.Ok(await gaia.ResetSharedServicesAsync(request?.WipeData == true, cancellationToken)));
 
+// Pulls the plugin catalog: new plugins and versions become available, nothing is deployed.
+app.MapPost("/api/ops/gaia/refresh-plugin-catalog", async (GaiaOperationsService gaia) => Results.Ok(await gaia.RefreshPluginCatalogAsync(app.Lifetime.ApplicationStopping)));
+
 app.MapFallbackToFile("index.html");
 
 app.Run();
