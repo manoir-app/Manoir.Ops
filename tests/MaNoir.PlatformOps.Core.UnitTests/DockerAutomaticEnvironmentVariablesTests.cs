@@ -31,4 +31,26 @@ public sealed class DockerAutomaticEnvironmentVariablesTests
 		Assert.IsFalse(entries.Any(entry => entry.Name == "MANOIR_OTEL_TRACES_ENDPOINT"));
 		Assert.IsFalse(entries.Any(entry => entry.Name == "MANOIR_OTEL_LOGS_ENDPOINT"));
 	}
+
+	[TestMethod]
+	public void CreateResolvedEntries_ShouldInjectSharedSecretVariablesForPlugins()
+	{
+		using EnvironmentVariableScope apiKeyScope = new EnvironmentVariableScope("HOMEAUTOMATION_APIKEY", " key-value ");
+		using EnvironmentVariableScope saltScope = new EnvironmentVariableScope("HOMEAUTOMATION_SECRETS_SALT", "DCxbEk3JBKYhSG01XY0H2g==");
+
+		var entries = DockerAutomaticEnvironmentVariables.CreateResolvedEntries("daily-life");
+
+		Assert.AreEqual("key-value", entries.Single(entry => entry.Name == "HOMEAUTOMATION_APIKEY").Value);
+		Assert.AreEqual("DCxbEk3JBKYhSG01XY0H2g==", entries.Single(entry => entry.Name == "HOMEAUTOMATION_SECRETS_SALT").Value);
+	}
+
+	[TestMethod]
+	public void CreateResolvedEntries_ShouldNotInjectSharedSecretsIntoSharedServices()
+	{
+		using EnvironmentVariableScope apiKeyScope = new EnvironmentVariableScope("HOMEAUTOMATION_APIKEY", "key-value");
+
+		var entries = DockerAutomaticEnvironmentVariables.CreateResolvedEntries(DockerSharedServicesCatalog.SharedServicesPluginId);
+
+		Assert.AreEqual(0, entries.Count);
+	}
 }

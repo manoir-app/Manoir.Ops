@@ -42,7 +42,17 @@ public static class DockerAutomaticEnvironmentVariables
 			});
 		}
 
+		AddIfConfigured(entries, PlatformOpsSecretsRuntimeGuard.ApiKeyEnvironmentVariableName);
+		AddIfConfigured(entries, PlatformOpsSecretsRuntimeGuard.SecretsSaltEnvironmentVariableName);
+
 		return entries;
+	}
+
+	private static void AddIfConfigured(List<DockerResolvedEnvironmentEntry> entries, string name)
+	{
+		string value = Environment.GetEnvironmentVariable(name);
+		if (!string.IsNullOrWhiteSpace(value))
+			entries.Add(new DockerResolvedEnvironmentEntry() { Name = name, Value = value.Trim() });
 	}
 
 	public static IReadOnlyDictionary<string, string> CreateVariablesByName(string pluginId)
